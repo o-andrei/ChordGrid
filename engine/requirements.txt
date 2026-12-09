@@ -1,0 +1,10 @@
+essentia==2.1b6.dev1389
+librosa==0.11.0
+mido==1.3.3
+numpy==1.26.4
+scipy==1.17.1
+soundfile==0.14.0
+demucs==4.1.0
+torch==2.15.0
+yt-dlp==2026.11.23
+yt-dlp-ejs==0.8.0

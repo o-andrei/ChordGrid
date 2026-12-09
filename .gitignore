@@ -1,0 +1,26 @@
+# Dependencies (reinstalled from package.json / engine/requirements.txt)
+node_modules/
+engine/.venv/
+.venv/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Packaged app builds (made by scripts/package.sh)
+ChordGrid-darwin-*/
+out/
+dist/
+*.app
+*.dmg
+*.zip
+
+# Secrets and local config
+.env
+.env.*
+
+# Logs and OS / editor junk
+*.log
+.DS_Store
+.vscode/
+.idea/

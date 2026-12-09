@@ -1,0 +1,19 @@
+{
+  "name": "chordgrid",
+  "productName": "ChordGrid",
+  "version": "0.1.0",
+  "description": "Chord, bass, key and tempo detection with a scrolling play-along grid.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "setup": "sh engine/setup.sh",
+    "smoke": "CHORDGRID_DEVSCRIPT=scripts/smoke.js electron .",
+    "package": "sh scripts/package.sh"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.4.1"
+  }
+}
