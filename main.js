@@ -284,10 +284,83 @@ ipcMain.handle('youtube-audio', (_e, { url }) => new Promise((resolve, reject) =
     }
     const bytes = fs.readFileSync(path.join(dir, file));
     cleanup();
-    resolve({ title, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    resolve({ title, ext: path.extname(file).slice(1), bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
   });
 }));
 ipcMain.handle('cancel-bass', () => { jobs.bass?.kill(); });
+
+// ------------------------------------------------------------ session history
+//
+// One folder per analysed song in <userData>/History/<id>/:
+//   meta.json      name, kind, date, key, tempo, where the audio is
+//   analysis.json  the full analysis, so reopening skips the engine
+//   audio.<ext>    only for recordings and YouTube links, which exist nowhere
+//                  else. Files opened from disk are referenced by path, not copied.
+
+const historyRoot = () => path.join(app.getPath('userData'), 'History');
+function sessionDir(id) {
+  if (!/^[\w-]{1,64}$/.test(String(id))) throw new Error('Bad session id');
+  return path.join(historyRoot(), id);
+}
+const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const writeJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v));
+
+ipcMain.handle('history-list', () => {
+  const root = historyRoot();
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  for (const id of fs.readdirSync(root)) {
+    try {
+      const meta = readJson(path.join(root, id, 'meta.json'));
+      if (meta.sourcePath) meta.missing = !fs.existsSync(meta.sourcePath);
+      out.push(meta);
+    } catch {}                         // half-written or foreign folder: skip it
+  }
+  return out.sort((a, b) => b.created - a.created);
+});
+
+ipcMain.handle('history-add', (_e, { meta, analysis, audio, audioExt }) => {
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const dir = sessionDir(id);
+  fs.mkdirSync(dir, { recursive: true });
+  const full = { ...meta, id, created: Date.now() };
+  if (audio) {
+    full.audioFile = `audio.${String(audioExt || 'bin').replace(/[^\w]/g, '').slice(0, 8) || 'bin'}`;
+    fs.writeFileSync(path.join(dir, full.audioFile), Buffer.from(audio));
+  }
+  writeJson(path.join(dir, 'analysis.json'), analysis);
+  writeJson(path.join(dir, 'meta.json'), full);   // last: its presence marks the session complete
+  return full;
+});
+
+ipcMain.handle('history-load', (_e, id) => {
+  const dir = sessionDir(id);
+  const meta = readJson(path.join(dir, 'meta.json'));
+  const analysis = readJson(path.join(dir, 'analysis.json'));
+  const file = meta.audioFile ? path.join(dir, meta.audioFile) : meta.sourcePath;
+  if (!file || !fs.existsSync(file)) {
+    throw new Error(`The original file isn’t at ${meta.sourcePath || 'its old place'} any more. It may have been moved or deleted.`);
+  }
+  const data = fs.readFileSync(file);
+  return { meta, analysis, bytes: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) };
+});
+
+ipcMain.handle('history-update', (_e, { id, analysis }) => {
+  const dir = sessionDir(id);
+  if (fs.existsSync(dir)) writeJson(path.join(dir, 'analysis.json'), analysis);
+});
+
+ipcMain.handle('history-rename', (_e, { id, name }) => {
+  const f = path.join(sessionDir(id), 'meta.json');
+  const meta = readJson(f);
+  meta.name = String(name).trim().slice(0, 200) || meta.name;
+  writeJson(f, meta);
+  return meta;
+});
+
+ipcMain.handle('history-delete', (_e, id) => {
+  fs.rmSync(sessionDir(id), { recursive: true, force: true });
+});
 
 ipcMain.handle('open-file', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -300,7 +373,7 @@ ipcMain.handle('open-file', async () => {
   if (r.canceled || !r.filePaths.length) return null;
   const p = r.filePaths[0];
   const data = fs.readFileSync(p);
-  return { name: path.basename(p), bytes: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) };
+  return { name: path.basename(p), path: p, bytes: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) };
 });
 
 ipcMain.handle('save-file', async (_e, { bytes, defaultName, filters }) => {

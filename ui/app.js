@@ -45,6 +45,7 @@ const state = {
   bassLine: null,        // transcribed bass notes [{t0,t1,midi,vel}]
   drumHits: null,        // transcribed drum hits [{t, drum, vel}]
   bassJob: 0,            // token for the background separation
+  sessionId: null,       // History entry of the open song
 };
 state.layout = settings.layout === 'roll' ? 'roll' : 'grid';
 let cells = [];          // beat index -> cell element
@@ -1073,20 +1074,28 @@ async function toMono44k(buffer) {
   return out.getChannelData(0);
 }
 
-async function openBytes(name, bytes) {
-  const ext = name.split('.').pop().toLowerCase();
+function stopCurrent() {
   state.bassJob++;
   api.cancelBass();
   player.stop();
   document.body.classList.remove('playing');
+}
+
+// origin says where the song came from, for History:
+//   { kind: 'file', path }  { kind: 'youtube', url, ext }  { kind: 'recording' }
+//   { sessionId, ext }      reopening a History entry (nothing new is saved)
+async function openBytes(name, bytes, origin = { kind: 'file' }) {
+  const ext = (origin.ext || name.split('.').pop()).toLowerCase();
+  stopCurrent();
   try {
     if (ext === 'mid' || ext === 'midi') {
       showProgress(`Analysing ${name}`);
-      const { analysis, audio, stems } = await api.analyzeMidi(bytes);
+      const { analysis, audio, stems } = await api.analyzeMidi(bytes.slice(0));
       const buffer = await player.ctx.decodeAudioData(audio);
       setSong(name, buffer, analysis, null);
       for (const [k, b] of Object.entries(stems || {})) player.setStemBuffer(k, await player.ctx.decodeAudioData(b));
       applyStem();
+      remember(origin, name, analysis, bytes, 'mid');
     } else {
       showProgress(`Analysing ${name}`);
       $('progStage').textContent = 'Decoding audio…';
@@ -1096,7 +1105,7 @@ async function openBytes(name, bytes) {
       } catch {
         throw new Error(`Can't decode "${name}". Try WAV, MP3, AIFF, FLAC, M4A or OGG.`);
       }
-      await analyseBuffer(name, buffer, null);
+      await analyseBuffer(name, buffer, null, origin, bytes);
     }
   } catch (e) {
     hideProgress();
@@ -1106,13 +1115,178 @@ async function openBytes(name, bytes) {
 
 const cleanErr = (e) => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-async function analyseBuffer(name, buffer, recBuffer) {
+async function analyseBuffer(name, buffer, recBuffer, origin, bytes = null) {
   showProgress(`Analysing ${name}`);
   const pcm = await toMono44k(buffer);
   const analysis = await api.analyzeAudio(pcm.buffer, 44100);
   setSong(name, buffer, analysis, recBuffer);
+  remember(origin, name, analysis, bytes, name.split('.').pop());
   startBassSeparation(buffer, pcm);
 }
+
+// ------------------------------------------------------------ history
+
+// Save a freshly analysed song to History. Files on disk are referenced by
+// path; recordings and downloads are stored, since they exist nowhere else.
+async function remember(origin, name, analysis, bytes, ext) {
+  if (!origin || origin.sessionId) { state.sessionId = origin?.sessionId || null; return; }
+  const meta = { name, kind: origin.kind, source: analysis.source, duration: analysis.duration, key: analysis.key, bpm: analysis.bpm };
+  let audio = null;
+  let audioExt = null;
+  if (origin.path) meta.sourcePath = origin.path;
+  else if (origin.kind === 'recording') { audio = encodeWav(state.recBuffer); audioExt = 'wav'; }
+  else if (bytes) { audio = bytes; audioExt = origin.ext || ext; }
+  if (origin.url) meta.url = origin.url;
+  try {
+    const saved = await api.history.add({ meta, analysis, audio, audioExt });
+    if (state.analysis === analysis) state.sessionId = saved.id;
+  } catch (e) {
+    console.warn('could not save to history', e);
+  }
+}
+
+async function openSession(id) {
+  $('histDialog').hidden = true;
+  showProgress('Opening from History');
+  let res;
+  try {
+    res = await api.history.load(id);
+  } catch (e) {
+    hideProgress();
+    toast(cleanErr(e), true, 8000);
+    return;
+  }
+  const { meta, analysis, bytes } = res;
+  if (analysis.source === 'midi') {          // MIDI has to be re-rendered to audio anyway
+    openBytes(meta.name, bytes, { sessionId: id, ext: 'mid' });
+    return;
+  }
+  stopCurrent();
+  let buffer;
+  try {
+    buffer = await player.ctx.decodeAudioData(bytes);
+  } catch {
+    hideProgress();
+    toast(`Couldn’t decode the audio of “${meta.name}”.`, true, 7000);
+    return;
+  }
+  setSong(meta.name, buffer, analysis, meta.kind === 'recording' ? buffer : null);
+  state.sessionId = id;
+  startBassSeparation(buffer);
+}
+
+const KIND_LABEL = { file: 'File', recording: 'Recording', youtube: 'YouTube' };
+
+// How a session's date reads in the list, e.g. "Today 14:05".
+// TODO(human)
+function fmtWhen(ts) {
+  return new Date(ts).toLocaleString();
+}
+
+async function openHistory() {
+  $('histDialog').hidden = false;
+  await renderHistory();
+}
+
+async function renderHistory() {
+  const list = $('histList');
+  let items = [];
+  try { items = await api.history.list(); } catch (e) { toast(cleanErr(e), true); }
+  list.replaceChildren(...items.map(historyRow));
+  $('histEmpty').hidden = items.length > 0;
+}
+
+function historyRow(s) {
+  const row = document.createElement('div');
+  row.className = 'hist-row' + (s.id === state.sessionId ? ' current' : '') + (s.missing ? ' missing' : '');
+
+  const open = document.createElement('button');
+  open.className = 'hist-open';
+  open.title = s.missing ? `Original file not found: ${s.sourcePath}` : 'Open';
+  const kind = document.createElement('span');
+  kind.className = `hist-kind k-${s.kind}`;
+  kind.textContent = s.source === 'midi' ? 'MIDI' : (KIND_LABEL[s.kind] || 'File');
+  const main = document.createElement('span');
+  main.className = 'hist-main';
+  const name = document.createElement('span');
+  name.className = 'hist-name';
+  name.textContent = s.name;
+  const sub = document.createElement('span');
+  sub.className = 'hist-sub';
+  const bits = [fmtWhen(s.created), fmtTime(s.duration)];
+  if (s.key) bits.push(T.keyName(s.key));
+  if (s.bpm) bits.push(`${Math.round(s.bpm)} BPM`);
+  if (s.missing) bits.push('file moved or deleted');
+  sub.textContent = bits.join(' · ');
+  main.append(name, sub);
+  open.append(kind, main);
+  open.onclick = () => openSession(s.id);
+
+  const rename = document.createElement('button');
+  rename.className = 'btn ghost small';
+  rename.textContent = 'Rename';
+  rename.onclick = () => startRename(row, name, s);
+
+  const del = document.createElement('button');
+  del.className = 'btn ghost small hist-del';
+  del.textContent = 'Delete';
+  let armed = 0;
+  del.onclick = async () => {
+    if (!armed) {                                  // first click arms, second deletes
+      del.textContent = 'Really delete?';
+      del.classList.add('armed');
+      armed = setTimeout(() => { armed = 0; del.textContent = 'Delete'; del.classList.remove('armed'); }, 3000);
+      return;
+    }
+    clearTimeout(armed);
+    try {
+      await api.history.remove(s.id);
+      if (state.sessionId === s.id) state.sessionId = null;
+      row.remove();
+      $('histEmpty').hidden = $('histList').children.length > 0;
+    } catch (e) { toast(cleanErr(e), true); }
+  };
+
+  row.append(open, rename, del);
+  return row;
+}
+
+function startRename(row, nameEl, s) {
+  if (row.querySelector('input')) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'hist-input';
+  input.value = s.name;
+  nameEl.replaceWith(input);
+  row.classList.add('editing');
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const v = input.value.trim();
+    if (save && v && v !== s.name) {
+      try {
+        const meta = await api.history.rename(s.id, v);
+        s.name = meta.name;
+        if (state.sessionId === s.id) { state.name = s.name; $('docTitle').textContent = s.name; }
+      } catch (e) { toast(cleanErr(e), true); }
+    }
+    nameEl.textContent = s.name;
+    input.replaceWith(nameEl);
+    row.classList.remove('editing');
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') { e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('click', (e) => e.stopPropagation());
+}
+
+$('btnHistory').onclick = openHistory;
+$('emptyHistory').onclick = openHistory;
 
 function bassStatusText() {
   const el = $('bassStatus');
@@ -1166,7 +1340,8 @@ async function startBassSeparation(buffer, pcm = null) {
     if (state.model) renderView();
     const gc = res.gridCheck;
     // Only when the user hasn't adjusted the grid by hand in the meantime.
-    const untouched = state.analysis === a0 && state.beatScale === 1 && !state.meter && !state.dbShift;
+    // A song reopened from History has no pcm: its grid was already checked the first time.
+    const untouched = !!pcm && state.analysis === a0 && state.beatScale === 1 && !state.meter && !state.dbShift;
     if (gc?.needsFix && untouched) {
       phase = 'grid';
       setBassStatus('Fixing beat grid…');
@@ -1220,6 +1395,7 @@ function applyGridFix(before, fixed, reason, token) {
     state.analysis = a;
     state.beatScale = 1; state.meter = null; state.dbShift = 0;
     regrid();
+    if (state.sessionId) api.history.update(state.sessionId, a).catch(() => {});
   };
   swap(fixed);
   const el = $('bassStatus');
@@ -1242,6 +1418,7 @@ function setSong(name, buffer, analysis, recBuffer) {
   state.analysis = analysis;
   state.name = name;
   state.recBuffer = recBuffer;
+  state.sessionId = null;
   state.beatScale = 1;
   state.meter = null;
   state.dbShift = 0;
@@ -1268,7 +1445,7 @@ function setSong(name, buffer, analysis, recBuffer) {
 
 async function openDialog() {
   const f = await api.openFile();
-  if (f) openBytes(f.name, f.bytes);
+  if (f) openBytes(f.name, f.bytes, { kind: 'file', path: f.path });
 }
 $('btnOpen').onclick = openDialog;
 $('emptyOpen').onclick = openDialog;
@@ -1284,7 +1461,7 @@ window.addEventListener('drop', async (e) => {
   document.body.classList.remove('dragging');
   $('drop').classList.remove('over');
   const file = e.dataTransfer.files[0];
-  if (file) openBytes(file.name, await file.arrayBuffer());
+  if (file) openBytes(file.name, await file.arrayBuffer(), { kind: 'file', path: api.pathForFile(file) || null });
 });
 
 // ------------------------------------------------------------ recording
@@ -1357,7 +1534,7 @@ async function openYoutube(url) {
     return;
   }
   $('ytUrl').value = '';
-  await openBytes(res.title, res.bytes);
+  await openBytes(res.title, res.bytes, { kind: 'youtube', url, ext: res.ext });
 }
 $('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('recStart').click(); });
 
@@ -1413,7 +1590,7 @@ $('recStop').onclick = async () => {
   const now = new Date();
   const name = `Recording ${now.toLocaleDateString()} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   try {
-    await analyseBuffer(name, buf, buf);
+    await analyseBuffer(name, buf, buf, { kind: 'recording' });
   } catch (e) {
     hideProgress();
     if (!String(e.message).includes('cancelled')) toast(cleanErr(e), true, 7000);
@@ -1425,19 +1602,26 @@ $('openPrivacy').onclick = () => api.openPrivacySettings();
 $('btnRecord').onclick = openRecord;
 $('emptyRecord').onclick = openRecord;
 
+// 16-bit PCM WAV with every channel of the buffer, interleaved (L R L R …).
 function encodeWav(buffer) {
-  const d = buffer.getChannelData(0);
-  const n = d.length;
+  const ch = buffer.numberOfChannels;
+  const chans = Array.from({ length: ch }, (_, c) => buffer.getChannelData(c));
+  const n = buffer.length;
   const sr = buffer.sampleRate;
-  const out = new DataView(new ArrayBuffer(44 + n * 2));
+  const block = ch * 2;
+  const out = new DataView(new ArrayBuffer(44 + n * block));
   const w = (o, s) => [...s].forEach((c, k) => out.setUint8(o + k, c.charCodeAt(0)));
-  w(0, 'RIFF'); out.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
-  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
-  out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true);
-  w(36, 'data'); out.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
+  w(0, 'RIFF'); out.setUint32(4, 36 + n * block, true); w(8, 'WAVE'); w(12, 'fmt ');
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true);
+  out.setUint32(24, sr, true); out.setUint32(28, sr * block, true); out.setUint16(32, block, true); out.setUint16(34, 16, true);
+  w(36, 'data'); out.setUint32(40, n * block, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < ch; c++, o += 2) out.setInt16(o, Math.max(-1, Math.min(1, chans[c][i])) * 32767, true);
+  }
   return out.buffer;
 }
+
 $('btnSaveRec').onclick = async () => {
   if (!state.recBuffer) return;
   const p = await api.saveFile(encodeWav(state.recBuffer), `${state.name.replace(/[/:]/g, '-')}.wav`, [{ name: 'WAV audio', extensions: ['wav'] }]);
@@ -1639,6 +1823,7 @@ window.addEventListener('keydown', (e) => {
   if (meta && e.key === 'o') { e.preventDefault(); openDialog(); return; }
   if (meta && e.key === 'r') { e.preventDefault(); openRecord(); return; }
   if (meta && e.key === ',') { e.preventDefault(); openSettings(); return; }
+  if (meta && e.key === 'y') { e.preventDefault(); openHistory(); return; }
   if (meta && e.key === 'e') { e.preventDefault(); openExport(); return; }
   if (!state.model || [...document.querySelectorAll('.overlay')].some((o) => !o.hidden)) {
     if (e.key === 'Escape') document.querySelectorAll('.overlay').forEach((o) => { if (o.id !== 'progress' && !recorder.recording) o.hidden = true; });
@@ -1669,4 +1854,4 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Dev hook (used by scripts/smoke.js): open a file by bytes.
-window.__chordgrid = { openBytes, state, player, roll, buildExport };
+window.__chordgrid = { openBytes, openSession, state, player, roll, buildExport };

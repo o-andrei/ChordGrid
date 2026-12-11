@@ -1,6 +1,16 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('chordgrid', {
+  // Where a dropped file lives on disk ('' if it has no path, e.g. dragged from a browser).
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
+  history: {
+    list: () => ipcRenderer.invoke('history-list'),
+    add: (entry) => ipcRenderer.invoke('history-add', entry),
+    load: (id) => ipcRenderer.invoke('history-load', id),
+    update: (id, analysis) => ipcRenderer.invoke('history-update', { id, analysis }),
+    rename: (id, name) => ipcRenderer.invoke('history-rename', { id, name }),
+    remove: (id) => ipcRenderer.invoke('history-delete', id),
+  },
   analyzeAudio: (pcm, sampleRate) => ipcRenderer.invoke('analyze-audio', { pcm, sampleRate }),
   analyzeMidi: (bytes) => ipcRenderer.invoke('analyze-midi', { bytes }),
   youtubeAudio: (url) => ipcRenderer.invoke('youtube-audio', { url }),

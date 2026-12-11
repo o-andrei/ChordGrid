@@ -17,6 +17,7 @@
     <symbol id="i-midi" viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="15" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6.5 4.5v6M10 4.5v6M13.5 4.5v6" stroke="currentColor" stroke-width="1.6"/></symbol>
     <symbol id="i-grid" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="11" width="14" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 4v5M10 11v5" stroke="currentColor" stroke-width="1.6"/></symbol>
     <symbol id="i-roll" viewBox="0 0 20 20"><path d="M3 3.5v13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="6" y="4" width="6" height="2.6" rx="1" fill="currentColor"/><rect x="9" y="8.7" width="8" height="2.6" rx="1" fill="currentColor"/><rect x="5.5" y="13.4" width="5" height="2.6" rx="1" fill="currentColor"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-wave" viewBox="0 0 48 48"><path d="M4 24h4M12 16v16M18 10v28M24 18v12M30 6v36M36 14v20M42 20v8" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
   </svg>
 
@@ -29,6 +30,7 @@
     <div class="title-actions">
       <button class="btn" id="btnOpen" title="Open audio or MIDI (⌘O)"><svg class="ic"><use href="#i-open"/></svg>Open</button>
       <button class="btn" id="btnRecord" title="Record (⌘R)"><span class="rec-dot"></span>Record</button>
+      <button class="btn" id="btnHistory" title="History (⌘Y)"><svg class="ic"><use href="#i-clock"/></svg>History</button>
       <button class="btn icon" id="btnSaveRec" title="Save recording as WAV" hidden><svg class="ic"><use href="#i-save"/></svg>WAV</button>
       <button class="btn icon" id="btnSettings" title="Settings (⌘,)"><svg class="ic"><use href="#i-gear"/></svg></button>
     </div>
@@ -43,6 +45,7 @@
         <div class="drop-actions">
           <button class="btn primary lg" id="emptyOpen"><svg class="ic"><use href="#i-open"/></svg>Open file…</button>
           <button class="btn lg" id="emptyRecord"><span class="rec-dot"></span>Record</button>
+          <button class="btn lg" id="emptyHistory"><svg class="ic"><use href="#i-clock"/></svg>History</button>
         </div>
         <div class="formats">MP3 · WAV · AIFF · FLAC · M4A · OGG · MIDI</div>
       </div>
@@ -275,6 +278,14 @@
         <button class="btn ghost" data-close>Cancel</button>
         <button class="btn primary" id="expGo">Save .mid…</button>
       </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="histDialog" hidden>
+    <div class="dialog hist-dialog">
+      <div class="dlg-h">History <button class="x" data-close aria-label="Close">×</button></div>
+      <div class="hist-list" id="histList"></div>
+      <p class="hist-empty" id="histEmpty" hidden>Songs you open, record or pull from YouTube show up here.</p>
     </div>
   </div>
 
