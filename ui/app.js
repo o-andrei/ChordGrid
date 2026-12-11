@@ -1225,7 +1225,7 @@ function historyRow(s) {
   const rename = document.createElement('button');
   rename.className = 'btn ghost small';
   rename.textContent = 'Rename';
-  rename.onclick = () => startRename(row, name, s);
+  rename.onclick = () => startRename(row, open, name, s);
 
   const del = document.createElement('button');
   del.className = 'btn ghost small hist-del';
@@ -1251,13 +1251,16 @@ function historyRow(s) {
   return row;
 }
 
-function startRename(row, nameEl, s) {
+// The text box goes next to the row's Open button, not inside it: inside a
+// <button>, Space and Enter would also "press" the button and open the song.
+function startRename(row, open, nameEl, s) {
   if (row.querySelector('input')) return;
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'hist-input';
   input.value = s.name;
-  nameEl.replaceWith(input);
+  open.hidden = true;
+  open.after(input);
   row.classList.add('editing');
   input.focus();
   input.select();
@@ -1274,15 +1277,16 @@ function startRename(row, nameEl, s) {
       } catch (e) { toast(cleanErr(e), true); }
     }
     nameEl.textContent = s.name;
-    input.replaceWith(nameEl);
+    input.remove();
+    open.hidden = false;
     row.classList.remove('editing');
   };
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') finish(true);
-    else if (e.key === 'Escape') { e.stopPropagation(); finish(false); }
+    e.stopPropagation();                       // typing is never a shortcut
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
   });
   input.addEventListener('blur', () => finish(true));
-  input.addEventListener('click', (e) => e.stopPropagation());
 }
 
 $('btnHistory').onclick = openHistory;
