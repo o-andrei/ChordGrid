@@ -2,7 +2,7 @@
 
 Desktop app (Electron + Python engine) that finds the chords, bass line, tempo and beat grid,
 time signature, key and scales of any audio or MIDI file. It shows them on a scrolling
-play-along grid. Part of `Standalone apps/`.
+play-along grid.
 
 ## Run
 ```
